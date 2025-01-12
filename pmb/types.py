@@ -117,6 +117,7 @@ class PmbArgs(Namespace):
     install_key: bool
     install_local_pkgs: bool
     install_recommends: bool
+    installer: bool
     is_default_channel: str
     iter_time: str
     jobs: str
@@ -141,7 +142,7 @@ class PmbArgs(Namespace):
     odin_flashable_tar: bool
     offline: bool
     on_device_installer: bool
-    ondev_cp: list[tuple[str, str]]
+    cp: list[tuple[str, str]]
     ondev_no_rootfs: bool
     output: str
     overview: bool

@@ -1151,8 +1151,8 @@ def install_on_device_installer(args: PmbArgs, step: int, steps: int) -> None:
     pmb.chroot.root(["ondev-prepare"], chroot_installer, env=env)
 
     # Copy files specified with 'pmbootstrap install --ondev --cp'
-    if args.ondev_cp:
-        for host_src, chroot_dest in args.ondev_cp:
+    if args.cp:
+        for host_src, chroot_dest in args.cp:
             host_dest = chroot_installer / chroot_dest
             logging.info(f"({chroot_installer}) add {host_src} as {chroot_dest}")
             pmb.helpers.run.root(["install", "-Dm644", host_src, host_dest])
@@ -1288,6 +1288,25 @@ def get_recommends(args: PmbArgs, packages: list[str]) -> Sequence[str]:
     return ret
 
 
+def merge_host_files(cp: list[tuple[str, str]], chroot: Chroot) -> None:
+    # We already asserted that rsync was available for this at
+    # the start, so we can assume it's here.
+
+    for host_src, chroot_dest in cp:
+        host_dest = chroot / chroot_dest
+        cmd = ["rsync", "--owner", "--group", "--recursive"]
+        if chroot_dest.startswith("/home"):
+            cmd += ["--chown=10000:10000"]
+        else:
+            cmd += ["--chown=root:root"]
+
+        if host_src[-1] != "/" and os.path.isdir(host_src):
+            host_src += "/"
+
+        logging.info(f"Merging {host_src} into {chroot}/{chroot_dest}")
+        pmb.helpers.run.root([*cmd, host_src, host_dest])
+
+
 def create_device_rootfs(args: PmbArgs, step: int, steps: int) -> None:
     # list all packages to be installed (including the ones specified by --add)
     # and upgrade the installed packages/apkindexes
@@ -1350,21 +1369,21 @@ def create_device_rootfs(args: PmbArgs, step: int, steps: int) -> None:
 
     pmb.helpers.repo.update(pmb.parse.deviceinfo().arch)
 
-    # Install uninstallable "dependencies" by default
-    install_packages += get_recommends(args, install_packages)
+    if args.installer:
+        # Add postmarketos-installer for installer images
+        install_packages += ["postmarketos-installer"]
+    else:
+        # Install uninstallable "dependencies" by default
+        install_packages += get_recommends(args, install_packages)
 
     # Install the base-systemd package first to make sure presets are available
     # when services are installed later
     if pmb.config.other.is_systemd_selected(context.config):
         pmb.chroot.apk.install(["postmarketos-base-systemd"], chroot)
 
-    # Install all packages to device rootfs chroot (and rebuild the initramfs,
-    # because that doesn't always happen automatically yet, e.g. when the user
-    # installed a hook without pmbootstrap - see #69 for more info)
+    # Install all packages to device rootfs chroot
     # Packages will be built if necessary as part of this step
     pmb.chroot.apk.install(install_packages, chroot)
-    flavor = pmb.chroot.other.kernel_flavor_installed(chroot)
-    pmb.chroot.initfs.build(flavor, chroot)
 
     # Set the user password
     setup_login(args, config, chroot)
@@ -1389,9 +1408,45 @@ def create_device_rootfs(args: PmbArgs, step: int, steps: int) -> None:
     if args.no_firewall:
         disable_service(chroot, "nftables")
 
+    # This should be done last to ensure we can overwrite
+    # everything
+    if args.cp:
+        merge_host_files(args.cp, chroot)
+
+    if args.installer:
+        # Enable password-less sudo for the installer, oof
+        pmb.chroot.root(
+            ["sh", "-c", "echo permit nopass keepenv user > /etc/doas.d/installer.conf"], chroot
+        )
+        # GDM auto-login
+        pmb.chroot.root(
+            [
+                "sh",
+                "-c",
+                'echo -e "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=user\n" > /etc/gdm/custom.conf',
+            ],
+            chroot,
+        )
+
+        merge_host_files(
+            [
+                (
+                    str(Chroot.native() / f"home/pmos/rootfs/{device}-target.img"),
+                    "/var/lib/postmarketos.img",
+                )
+            ],
+            chroot,
+        )
+
+    # Rebuild the initramfs in case it was modified by some previous
+    # installation step
+    flavor = pmb.chroot.other.kernel_flavor_installed(chroot)
+    pmb.chroot.initfs.build(flavor, chroot)
+
 
 def install(args: PmbArgs) -> None:
-    device = get_context().config.device
+    config = get_context().config
+    device = config.device
     chroot = Chroot(ChrootType.ROOTFS, device)
     deviceinfo = pmb.parse.deviceinfo()
     # Sanity checks
@@ -1401,6 +1456,21 @@ def install(args: PmbArgs) -> None:
         sanity_check_disk_size(args)
     if args.on_device_installer:
         sanity_check_ondev_version(args)
+
+    if args.installer:
+        # We only support using GNOME for the installer, the image we install could be anything though...
+        config.ui = "gnome"
+        target_img = Chroot.native() / f"home/pmos/rootfs/{device}.img"
+        if not target_img.with_name(f"{device}-target.img").exists():
+            if not target_img.exists():
+                raise RuntimeError(
+                    "You need to run 'pmbootstrap install' to generate an image before building the installer..."
+                )
+            pmb.helpers.run.root(["mv", target_img, target_img.with_name(f"{device}-target.img")])
+
+        # Default user/password for the installer
+        args.user = "user"
+        args.password = "147147"  # Set a default password for the installer
 
     # Number of steps for the different installation methods.
     if args.no_image:
