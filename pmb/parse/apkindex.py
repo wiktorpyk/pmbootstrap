@@ -91,6 +91,7 @@ def parse_next_block(path: Path, lines: list[str]) -> ApkindexBlock | None:
         else:
             ret[key] = []
     provider_priority = ret.get("provider_priority")
+
     if provider_priority:
         if not provider_priority.isdigit():
             raise RuntimeError(
@@ -427,7 +428,6 @@ def provider_highest_priority(
             max_priority = priority
         if priority == max_priority:
             priority_providers[provider_name] = provider
-
     if priority_providers:
         logging.debug(
             f"{pkgname}: picked provider(s) with highest priority "

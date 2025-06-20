@@ -1343,9 +1343,6 @@ def create_device_rootfs(args: PmbArgs, step: int, steps: int) -> None:
     if config.ui.lower() != "none":
         install_packages += [ui_package_name]
 
-    # Add additional providers of base/device/UI package
-    install_packages += get_selected_providers(args, install_packages)
-
     install_packages += get_kernel_package(config)
     install_packages += get_nonfree_packages(device)
     if context.config.ui.lower() != "none":
@@ -1360,6 +1357,9 @@ def create_device_rootfs(args: PmbArgs, step: int, steps: int) -> None:
         install_packages += context.config.extra_packages.split(",")
     if args.add:
         install_packages += args.add.split(",")
+
+    # Add additional providers of packages
+    install_packages += get_selected_providers(args, install_packages)
 
     pmaports_cfg = pmb.config.pmaports.read_config()
     # postmarketos-base supports a dummy package for blocking unl0kr install
