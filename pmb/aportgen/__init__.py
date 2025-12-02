@@ -29,7 +29,9 @@ def get_cross_package_arches(pkgname: str) -> str:
               that aren't necessarily valid arches like "!armhf", "noarch", or
               "x86 x86_64".
     """
-    if pkgname.endswith("-x86_64"):
+    if pkgname.endswith("-armv7"):
+        return "aarch64 x86_64"
+    elif pkgname.endswith("-x86_64"):
         return "aarch64"
     else:
         return "x86_64"
