@@ -27,7 +27,7 @@ import pmb.parse.deviceinfo
 from pmb.config.pmaports import DEVELOPMENT_CHANNEL
 from pmb.core import Config
 from pmb.core.chroot import Chroot
-from pmb.core.config import SystemdConfig
+from pmb.core.config import ServiceManagerConfig
 from pmb.core.context import Context, get_context
 from pmb.core.pkgrepo import pkgrepo_default_path
 from pmb.helpers import logging
@@ -286,32 +286,113 @@ def ask_for_ui_extras(config: Config, ui: str) -> bool:
     return pmb.helpers.cli.confirm("Enable this package?", default=config.ui_extras)
 
 
-def ask_for_systemd(config: Config, ui: str) -> SystemdConfig:
-    if "systemd" not in pmb.config.pmaports.read_config_repos():
-        return config.systemd
+def ask_for_service_manager(config: Config, ui: str, device: str) -> ServiceManagerConfig:
+    return_manager = None
 
+    # Backwards compat for v25.12
     if pmb.helpers.ui.check_option(ui, "pmb:systemd-never"):
-        logging.info(
-            "Based on your UI selection, OpenRC will be used as init"
-            " system. This UI does not support systemd."
-        )
-        return config.systemd
+        return_manager = ServiceManagerConfig.OPENRC
 
-    default_is_systemd = pmb.helpers.ui.check_option(ui, "pmb:systemd")
-    not_str = " " if default_is_systemd else " not "
+    # Confidence check to make sure both defaults aren't set
+    if pmb.helpers.ui.check_option(ui, "pmb:default-systemd") and pmb.helpers.ui.check_option(
+        ui, "pmb:default-openrc"
+    ):
+        logging.error("pmb:default-systemd and pmb:default-openrc cannot be set at the same time!")
+
+    # Check if a UI package doesn't have one of the service managers
+    if not pmb.helpers.ui.check_option(ui, "pmb:systemd"):
+        # Check if systemd is set as default without being listed as supported
+        if pmb.helpers.ui.check_option(ui, "pmb:default-systemd"):
+            logging.warning(
+                "pmb:default-systemd is set, but pmb:systemd is missing from"
+                " options=. This is a bug and results in openrc being"
+                " installed."
+            )
+        logging.info(
+            "Based on your UI selection, OpenRC will be used as service"
+            " manager. This UI does not support systemd."
+        )
+        if not return_manager:
+            return_manager = ServiceManagerConfig.OPENRC
+    elif not pmb.helpers.ui.check_option(ui, "pmb:openrc"):
+        # Check if openrc is set as default without being listed as supported
+        if pmb.helpers.ui.check_option(ui, "pmb:default-openrc"):
+            logging.warning(
+                "pmb:default-openrc is set, but pmb:openrc is missing from"
+                " options=. This is a bug and results in systemd being"
+                " installed."
+            )
+        logging.info(
+            "Based on your UI selection, systemd will be used as service"
+            " manager. This UI does not support OpenRC."
+        )
+        if not return_manager:
+            return_manager = ServiceManagerConfig.SYSTEMD
+    elif not pmb.helpers.ui.check_option(ui, "pmb:systemd") and not pmb.helpers.ui.check_option(
+        ui, "pmb:openrc"
+    ):
+        logging.warning("No service manager supported by UI package. Defaulting to openrc.")
+        if not return_manager:
+            return_manager = ServiceManagerConfig.OPENRC
+
+    # Check if the UI package sets a default service manager
+    if pmb.helpers.ui.check_option(ui, "pmb:default-systemd"):
+        default_service_manager = "systemd"
+    elif pmb.helpers.ui.check_option(ui, "pmb:default-openrc"):
+        default_service_manager = "openrc"
+    else:
+        logging.warning("No default service manager set for UI package. Defaulting to openrc.")
+        default_service_manager = "openrc"
+
     logging.info(
-        f"Based on your UI selection, 'default' will result in{not_str}installing systemd."
+        f"Based on your UI selection, 'default' will result in installing {default_service_manager}."
     )
 
-    choices = SystemdConfig.choices()
+    device_apkbuild = pmb.helpers.pmaports.get(
+        f"device-{device}", subpackages=False, must_exist=False
+    )
+    # Check to see if the selected device enforces a service manager
+    if device_apkbuild and (
+        "pmb:default-systemd" in device_apkbuild["options"]
+        and return_manager == ServiceManagerConfig.OPENRC
+    ):
+        raise RuntimeError(
+            "Selected device does not support OpenRC, but the selected"
+            " UI only supports OpenRC. Please select another UI."
+        )
+    elif device_apkbuild and (
+        "pmb:default-openrc" in device_apkbuild["options"]
+        and return_manager == ServiceManagerConfig.SYSTEMD
+    ):
+        raise RuntimeError(
+            "Selected device does not support systemd, but the"
+            " selected UI only supports systemd. Please select"
+            " another UI."
+        )
+    # Enforce service manager if there are no conflicts
+    elif device_apkbuild and ("pmb:default-openrc" in device_apkbuild["options"]):
+        logging.info("Selected device enforces OpenRC, so OpenRC has been selected.")
+        if not return_manager:
+            return_manager = ServiceManagerConfig.OPENRC
+    elif device_apkbuild and ("pmb:default-systemd" in device_apkbuild["options"]):
+        logging.info("Selected device enforces systemd, so systemd has been selected.")
+        if not return_manager:
+            return_manager = ServiceManagerConfig.SYSTEMD
+
+    # Finally, return any collected defaults
+    if return_manager:
+        return return_manager
+
+    # Prompt the user for which service manager they want
+    choices = ServiceManagerConfig.choices()
     answer = pmb.helpers.cli.ask(
-        "Install systemd?",
+        "Which service manager to install?",
         choices,
-        str(config.systemd),
+        str(config.service_manager),
         validation_regex=f"^({'|'.join(choices)})$",
         complete=choices,
     )
-    return SystemdConfig(answer)
+    return ServiceManagerConfig(answer)
 
 
 def ask_for_keymaps(config: Config, deviceinfo: Deviceinfo) -> str:
@@ -977,9 +1058,9 @@ def frontend(args: PmbArgs) -> None:
     config.ui = ui
     config.ui_extras = ask_for_ui_extras(config, ui)
 
-    # systemd
+    # service manager
     print_systemd_warning(device_exists, apkbuild, config.kernel)
-    config.systemd = ask_for_systemd(config, ui)
+    config.service_manager = ask_for_service_manager(config, ui, device)
 
     ask_for_provider_select_pkg(f"postmarketos-ui-{ui}", config.providers)
     ask_for_additional_options(config)
