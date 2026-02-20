@@ -53,14 +53,12 @@ class InitfsCompression:
     level: InitfsCompressionLevel | None
 
     @staticmethod
-    def from_str(initfs_compression: str) -> InitfsCompression | None:
+    def from_str(initfs_compression: str) -> InitfsCompression:
         segments = initfs_compression.split(":", maxsplit=1)
 
-        try:
-            format_ = InitfsCompressionFormat.from_str(segments[0])
-        except ValueError:
-            # If we can't even figure out the format, the other information is no use.
-            return None
+        # If we can't even figure out the format, the other information is no use. As such, let this
+        # raise an exception if it happens.
+        format_ = InitfsCompressionFormat.from_str(segments[0])
 
         try:
             level = InitfsCompressionLevel.from_str(segments[1]) if len(segments) == 2 else None
@@ -253,17 +251,19 @@ class Deviceinfo:
 
         for key, value in ret.items():
             # FIXME: something to turn on and fix in the future
+            # Should be rewritten to use deviceinfo_schema.toml as source of truth instead of the
+            # Deviceinfo class keys first though.
             # if key not in Deviceinfo.__annotations__.keys():
             #     logging.warning(f"deviceinfo: {key} is not a known attribute")
             match key:
                 case "arch":
-                    setattr(self, key, Arch.from_str(value))
+                    self.arch = Arch.from_str(value)
                 case "gpu_accelerated":  # deprecated
                     self.drm = value == "true"
                 case "header_version":
-                    setattr(self, key, int(value))
+                    self.header_version = int(value)
                 case "initfs_compression":
-                    setattr(self, key, InitfsCompression.from_str(value))
+                    self.initfs_compression = InitfsCompression.from_str(value)
                 case _:
                     setattr(self, key, value)
 
