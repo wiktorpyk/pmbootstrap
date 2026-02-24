@@ -298,8 +298,8 @@ class PmbArgs(Namespace):
     second_storage: str | None
     sector_size: int | None
     selected_providers: dict[str, str]
-    sparse: bool
-    split: bool
+    sparse: bool | None
+    split: bool | None
     src: str
     ssh_keys: str
     strict: bool
@@ -308,7 +308,7 @@ class PmbArgs(Namespace):
     systemd: str
     timeout: float | None
     user: str
-    value: str
+    value: str | None
     verbose: bool
     verify: bool
     work: Path
